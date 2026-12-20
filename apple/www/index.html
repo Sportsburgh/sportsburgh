@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#070708" />
+    <title>Sportsburgh</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Outfit:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #070708;
+        --fg: #f7f4ee;
+        --muted: #b7b1a6;
+        --gold: #ffb612;
+        --line: #2a2a2e;
+        --surface: #121214;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: Outfit, sans-serif;
+      }
+      header, main { padding: 20px 16px; }
+      header { display: flex; align-items: center; gap: 12px; padding-top: calc(16px + env(safe-area-inset-top)); }
+      svg { width: 44px; height: 44px; }
+      h1 { margin: 0; font-size: 28px; letter-spacing: -0.04em; }
+      .stamp { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+      .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 99px; background: var(--gold); }
+      ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+      li {
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: var(--surface);
+        padding: 16px;
+      }
+      .league { color: var(--gold); font-size: 13px; margin: 0; }
+      h2 { margin: 6px 0 0; font-size: 28px; letter-spacing: -0.04em; }
+      .record { margin: 8px 0 0; color: var(--gold); font-family: "IBM Plex Mono", monospace; font-size: 22px; }
+      .line { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+      footer { padding: 4px 16px 32px; color: var(--muted); font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="22" fill="#FFB612"/>
+        <circle cx="24" cy="24" r="19.25" fill="none" stroke="#070708" stroke-width="1.35"/>
+        <path d="M7.2 19 A17.5 17.5 0 0 1 40.8 19" fill="none" stroke="#070708" stroke-width="2.15" stroke-linecap="round"/>
+        <path d="M13 10.4v8.2M18 7.6v10.9M24 6.5v12.1M30 7.6v10.9M35 10.4v8.2" fill="none" stroke="#070708" stroke-width="1.25" stroke-linecap="round"/>
+        <rect x="7" y="18.35" width="34" height="2.3" rx="0.6" fill="#070708"/>
+        <text x="24" y="36.6" text-anchor="middle" fill="#070708" font-family="Arial Black, sans-serif" font-size="12" font-weight="700">$</text>
+      </svg>
+      <div>
+        <h1>Sportsburgh</h1>
+        <p class="stamp" id="stamp"><span class="dot"></span>Live</p>
+      </div>
+    </header>
+    <main>
+      <ul id="desk"></ul>
+    </main>
+    <footer>The iPhone app. Records refresh from the league feed while the app is open.</footer>
+    <script>
+      const clubs = [
+        { name: "Steelers", league: "NFL", venue: "Acrisure Stadium", fallback: "8–5", url: "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/pit", schedule: "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/pit/schedule" },
+        { name: "Penguins", league: "NHL", venue: "PPG Paints Arena", fallback: "13–18–2", hockey: true, url: "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/teams/pit", schedule: "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/teams/pit/schedule" },
+        { name: "Pirates", league: "MLB", venue: "PNC Park", fallback: "Offseason", url: "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/teams/pit", schedule: "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/teams/pit/schedule" },
+        { name: "Pitt", league: "ACC", venue: "Acrisure Stadium", fallback: "6–6", url: "https://site.api.espn.com/apis/site/v2/sports/football/college-football/teams/pitt", schedule: "https://site.api.espn.com/apis/site/v2/sports/football/college-football/teams/pitt/schedule" },
+        { name: "Riverhounds", league: "USL", venue: "F.N.B. Stadium", fallback: "In season", url: "https://site.api.espn.com/apis/site/v2/sports/soccer/usa.usl.1/teams/17827", schedule: "https://site.api.espn.com/apis/site/v2/sports/soccer/usa.usl.1/teams/17827/schedule" }
+      ];
+
+      const desk = document.getElementById("desk");
+      function card(club, record, line) {
+        const li = document.createElement("li");
+        li.innerHTML = "<p class='league'></p><h2></h2><p class='record'></p><p class='line'></p>";
+        li.querySelector(".league").textContent = club.league + " · " + club.venue;
+        li.querySelector("h2").textContent = club.name;
+        li.querySelector(".record").textContent = record;
+        li.querySelector(".line").textContent = line || "";
+        return li;
+      }
+      clubs.forEach((club) => desk.appendChild(card(club, club.fallback, "")));
+
+      function recordOf(data, hockey) {
+        const team = data.team || {};
+        const items = (team.record && team.record.items) || [];
+        const total = items.find((item) => item.type === "total") || items[0] || {};
+        if (typeof total.summary === "string" && total.summary) return total.summary.replaceAll("-", "–");
+        const stats = Object.fromEntries(((total.stats) || []).map((stat) => [stat.name, stat.value]));
+        if (stats.wins == null || stats.losses == null) return null;
+        if (hockey && stats.otLosses) return stats.wins + "–" + stats.losses + "–" + stats.otLosses;
+        return stats.wins + "–" + stats.losses;
+      }
+      function nextLine(data) {
+        const events = (data && data.events) || [];
+        const live = events.find((event) => event.competitions && event.competitions[0] && event.competitions[0].status && event.competitions[0].status.type && event.competitions[0].status.type.state === "in");
+        const event = live || events.find((event) => event.competitions && event.competitions[0] && event.competitions[0].status && event.competitions[0].status.type && event.competitions[0].status.type.state === "pre");
+        if (!event) return "";
+        const comp = event.competitions[0];
+        const detail = (comp.status.type && comp.status.type.shortDetail) || "";
+        const sides = comp.competitors || [];
+        const away = sides.find((side) => side.homeAway === "away");
+        const home = sides.find((side) => side.homeAway === "home");
+        const name = (side) => side && side.team ? (side.team.abbreviation || side.team.shortDisplayName || "") : "";
+        return [detail, name(away) && name(home) ? name(away) + " at " + name(home) : ""].filter(Boolean).join(" · ");
+      }
+
+      async function refresh() {
+        await Promise.all(clubs.map(async (club, index) => {
+          try {
+            const [teamRes, schedRes] = await Promise.all([fetch(club.url), fetch(club.schedule)]);
+            if (!teamRes.ok) return;
+            const team = await teamRes.json();
+            const schedule = schedRes.ok ? await schedRes.json() : {};
+            const record = recordOf(team, club.hockey) || club.fallback;
+            const line = nextLine(schedule);
+            desk.children[index].replaceWith(card(club, record, line));
+          } catch {}
+        }));
+        const time = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+        document.getElementById("stamp").innerHTML = "<span class='dot'></span>Live · " + time + " ET";
+      }
+      refresh();
+      setInterval(refresh, 20000);
+    </script>
+  </body>
+</html>

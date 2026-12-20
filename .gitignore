@@ -1,5 +1,8 @@
 .vercel
 node_modules
+ios/App/build
+ios/DerivedData
+ios/App/Pods
 .output
 dist
 .vinxi
