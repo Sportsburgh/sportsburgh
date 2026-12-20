@@ -1,0 +1,14 @@
+node_modules
+.output
+dist
+.vinxi
+.tanstack
+.nitro
+*.log
+.env
+.env.*
+.DS_Store
+artifacts
+screenshots
+attachments
+.grok
