@@ -1,0 +1,59 @@
+{
+  "identifier" : "A7C3E91B",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_applicationInternalID" : "com.sportsburgh.desk",
+    "_developerTeamID" : "TEAMID",
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "8F2A1C40",
+      "localizations" : [
+
+      ],
+      "name" : "Ticket",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "4.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "9B4D2E11",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Monthly Sportsburgh Ticket for markets, game cards, fantasy lookups, and live feeds.",
+              "displayName" : "Ticket",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.sportsburgh.desk.ticket.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Ticket Monthly",
+          "subscriptionGroupID" : "8F2A1C40",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

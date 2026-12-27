@@ -1,0 +1,227 @@
+name: iOS TestFlight
+
+on:
+  push:
+    branches:
+      - staging
+  workflow_dispatch:
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    name: Build, sign, and upload to TestFlight
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+      IOS_DISTRIBUTION_CERT_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERT_BASE64 }}
+      IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Fail fast if required GitHub Secrets are missing
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in \
+            APPLE_TEAM_ID \
+            APP_STORE_CONNECT_API_KEY_ID \
+            APP_STORE_CONNECT_ISSUER_ID \
+            APP_STORE_CONNECT_API_KEY_BASE64
+          do
+            if [ -z "${!name}" ]; then
+              missing+=("$name")
+            fi
+          done
+
+          if [ -n "${IOS_DISTRIBUTION_CERT_BASE64}" ] && [ -z "${IOS_DISTRIBUTION_CERT_PASSWORD}" ]; then
+            missing+=("IOS_DISTRIBUTION_CERT_PASSWORD")
+          fi
+          if [ -z "${IOS_DISTRIBUTION_CERT_BASE64}" ] && [ -n "${IOS_DISTRIBUTION_CERT_PASSWORD}" ]; then
+            missing+=("IOS_DISTRIBUTION_CERT_BASE64")
+          fi
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            {
+              echo "::error::Sportsburgh TestFlight upload cannot start because GitHub Secrets are missing."
+              echo "Add these repository secrets under Settings → Secrets and variables → Actions:"
+              printf '  - %s\n' "${missing[@]}"
+              echo
+              echo "Required for every upload:"
+              echo "  APPLE_TEAM_ID"
+              echo "  APP_STORE_CONNECT_API_KEY_ID"
+              echo "  APP_STORE_CONNECT_ISSUER_ID"
+              echo "  APP_STORE_CONNECT_API_KEY_BASE64"
+              echo
+              echo "Optional, only if the App Store Connect API key cannot use Apple cloud-managed signing:"
+              echo "  IOS_DISTRIBUTION_CERT_BASE64"
+              echo "  IOS_DISTRIBUTION_CERT_PASSWORD"
+              echo
+              echo "Exact App Store Connect click-path and the first TestFlight install steps are in docs/testflight.md."
+            } >&2
+            exit 1
+          fi
+
+          echo "Required App Store Connect secrets are present."
+          if [ -n "${IOS_DISTRIBUTION_CERT_BASE64}" ]; then
+            echo "A distribution certificate secret is present and will be imported into a temporary keychain."
+          else
+            echo "No distribution certificate secret was provided. Xcode will request Apple cloud-managed signing with the App Store Connect API key."
+          fi
+
+      - name: Select Xcode 26 or newer
+        run: |
+          set -euo pipefail
+          xcode_app="$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "${xcode_app}" ]; then
+            echo "::error::This runner has no Xcode 26+ install. App Store Connect requires Xcode 26 or newer to upload Sportsburgh."
+            ls -d /Applications/Xcode*.app || true
+            exit 1
+          fi
+          sudo xcode-select -s "${xcode_app}"
+          xcodebuild -version
+          echo "Using ${xcode_app}"
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build the iOS SPA and sync Capacitor
+        run: npm run ios:bundle
+
+      - name: Confirm the bundled iOS shell
+        run: |
+          set -euo pipefail
+          test -f apple/www/index.html
+          if grep -q "five-club" apple/www/index.html; then
+            echo "::error::apple/www/index.html still looks like the old static page."
+            exit 1
+          fi
+          echo "Bundled apple/www/index.html is present."
+
+      - name: Install the App Store Connect API key
+        run: |
+          set -euo pipefail
+          key_dir="${RUNNER_TEMP}/private_keys"
+          mkdir -p "${key_dir}" "${HOME}/.appstoreconnect/private_keys"
+          key_path="${key_dir}/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          printf '%s' "${APP_STORE_CONNECT_API_KEY_BASE64}" | base64 --decode > "${key_path}"
+          cp "${key_path}" "${HOME}/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          chmod 600 "${key_path}" "${HOME}/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          echo "ASC_KEY_PATH=${key_path}" >> "${GITHUB_ENV}"
+          echo "API_PRIVATE_KEYS_DIR=${key_dir}" >> "${GITHUB_ENV}"
+
+      - name: Import the optional distribution certificate
+        if: ${{ env.IOS_DISTRIBUTION_CERT_BASE64 != '' }}
+        run: |
+          set -euo pipefail
+          cert_path="${RUNNER_TEMP}/distribution.p12"
+          keychain_path="${RUNNER_TEMP}/sportsburgh-signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          printf '%s' "${IOS_DISTRIBUTION_CERT_BASE64}" | base64 --decode > "${cert_path}"
+          security create-keychain -p "${keychain_password}" "${keychain_path}"
+          security set-keychain-settings -lut 21600 "${keychain_path}"
+          security unlock-keychain -p "${keychain_password}" "${keychain_path}"
+          security import "${cert_path}" \
+            -k "${keychain_path}" \
+            -P "${IOS_DISTRIBUTION_CERT_PASSWORD}" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security \
+            -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${keychain_password}" "${keychain_path}"
+          security list-keychains -d user -s "${keychain_path}" login.keychain-db
+          echo "KEYCHAIN_PATH=${keychain_path}" >> "${GITHUB_ENV}"
+          rm -f "${cert_path}"
+
+      - name: Archive Sportsburgh
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "${RUNNER_TEMP}/Sportsburgh.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "${ASC_KEY_PATH}" \
+            -authenticationKeyID "${APP_STORE_CONNECT_API_KEY_ID}" \
+            -authenticationKeyIssuerID "${APP_STORE_CONNECT_ISSUER_ID}" \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+
+      - name: Write ExportOptions.plist
+        run: |
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>export</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Export the App Store IPA
+        run: |
+          set -euo pipefail
+          xcodebuild -exportArchive \
+            -archivePath "${RUNNER_TEMP}/Sportsburgh.xcarchive" \
+            -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
+            -exportPath "${RUNNER_TEMP}/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "${ASC_KEY_PATH}" \
+            -authenticationKeyID "${APP_STORE_CONNECT_API_KEY_ID}" \
+            -authenticationKeyIssuerID "${APP_STORE_CONNECT_ISSUER_ID}"
+          ipa_path="$(find "${RUNNER_TEMP}/export" -name '*.ipa' | head -n 1)"
+          if [ -z "${ipa_path}" ]; then
+            echo "::error::xcodebuild exported no IPA. Check the archive signing logs above."
+            exit 1
+          fi
+          echo "IPA_PATH=${ipa_path}" >> "${GITHUB_ENV}"
+          echo "Exported ${ipa_path}"
+
+      - name: Upload the IPA to TestFlight
+        run: |
+          set -euo pipefail
+          xcrun altool --upload-app \
+            --type ios \
+            --file "${IPA_PATH}" \
+            --apiKey "${APP_STORE_CONNECT_API_KEY_ID}" \
+            --apiIssuer "${APP_STORE_CONNECT_ISSUER_ID}"
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          set +e
+          rm -f "${ASC_KEY_PATH:-}" \
+            "${HOME}/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8" \
+            "${RUNNER_TEMP}/distribution.p12"
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "${KEYCHAIN_PATH}"
+          fi

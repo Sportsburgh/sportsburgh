@@ -1,3 +1,5 @@
+import { createUrlCache, LIVE_TTL_MS, SLOW_TTL_MS } from "./live-cache";
+
 export type LiveState = "pre" | "in" | "post" | "off";
 
 export type LiveClub = {
@@ -23,6 +25,8 @@ export type LiveDesk = {
   at: string;
   clubs: LiveClub[];
   players: LiveRosterPlayer[];
+  stale: boolean;
+  error: string | null;
 };
 
 type Feed = {
@@ -58,30 +62,53 @@ const FEEDS: Feed[] = [
   { slug: "riverhounds", sport: "soccer", league: "usa.usl.1", team: "17827" },
 ];
 
+const urlCache = createUrlCache();
 let cached: { at: number; desk: LiveDesk } | null = null;
+let inflight: Promise<LiveDesk> | null = null;
+let loadStale = false;
 
 export async function loadLiveDesk(): Promise<LiveDesk> {
-  if (cached && Date.now() - cached.at < 8_000) return cached.desk;
+  if (cached && Date.now() - cached.at < LIVE_TTL_MS && !cached.desk.stale) return cached.desk;
+  if (inflight) return inflight;
+  inflight = assembleDesk().finally(() => {
+    inflight = null;
+  });
+  return inflight;
+}
+
+async function assembleDesk(): Promise<LiveDesk> {
+  loadStale = false;
+  const previous = cached?.desk;
   const [clubs, players] = await Promise.all([
-    Promise.all(FEEDS.map((feed) => loadClub(feed))),
-    loadSteelersRoster(),
+    Promise.all(FEEDS.map((feed) => loadClub(feed, previous))),
+    loadSteelersRoster(previous?.players ?? []),
   ]);
+  const nextClubs = clubs.filter((club): club is LiveClub => club != null);
   const desk: LiveDesk = {
     at: new Date().toISOString(),
-    clubs: clubs.filter((club): club is LiveClub => club != null),
+    clubs: nextClubs,
     players,
+    stale: loadStale || nextClubs.length === 0,
+    error: loadStale || nextClubs.length === 0 ? "Feed delayed" : null,
   };
-  if (desk.clubs.length > 0) cached = { at: Date.now(), desk };
-  else if (cached && Date.now() - cached.at < 120_000) return cached.desk;
+  if (nextClubs.length > 0) {
+    cached = { at: Date.now(), desk };
+    return desk;
+  }
+  if (previous) {
+    const staleDesk = { ...previous, stale: true, error: "Feed delayed" };
+    cached = { at: cached?.at ?? Date.now(), desk: staleDesk };
+    return staleDesk;
+  }
   return desk;
 }
 
-async function loadClub(feed: Feed): Promise<LiveClub | null> {
+async function loadClub(feed: Feed, previous?: LiveDesk): Promise<LiveClub | null> {
   try {
     const [team, schedule, asideTeam] = await Promise.all([
-      getJson(teamUrl(feed)),
-      getJson(scheduleUrl(feed)),
-      feed.aside ? getJson(teamUrl(feed.aside)).catch(() => null) : Promise.resolve(null),
+      getJson(teamUrl(feed), SLOW_TTL_MS),
+      getJson(scheduleUrl(feed), LIVE_TTL_MS),
+      feed.aside ? getJson(teamUrl(feed.aside), SLOW_TTL_MS).catch(() => null) : Promise.resolve(null),
     ]);
     const node = teamNode(team);
     const record = recordOf(node, feed.hockey === true);
@@ -96,7 +123,8 @@ async function loadClub(feed: Feed): Promise<LiveClub | null> {
       rate: record?.rate ?? null,
     };
   } catch {
-    return null;
+    loadStale = true;
+    return previous?.clubs.find((club) => club.slug === feed.slug) ?? null;
   }
 }
 
@@ -108,10 +136,44 @@ function scheduleUrl(feed: Feed) {
   return `${teamUrl(feed)}/schedule`;
 }
 
-async function getJson(url: string) {
+async function getJson(url: string, ttlMs: number) {
+  const hit = await urlCache.get(url, ttlMs, () => fetchJson(url));
+  if (hit.stale) loadStale = true;
+  return hit.value;
+}
+
+async function fetchJson(url: string) {
+  const native = await nativeJson(url);
+  if (native !== undefined) return native;
   const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!response.ok) throw new Error(String(response.status));
+  if (!response.ok) {
+    const error = new Error(String(response.status)) as Error & { status: number };
+    error.status = response.status;
+    throw error;
+  }
   return response.json() as Promise<unknown>;
+}
+
+async function nativeJson(url: string): Promise<unknown | undefined> {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const { Capacitor, CapacitorHttp } = await import("@capacitor/core");
+    if (!Capacitor.isNativePlatform()) return undefined;
+    const response = await CapacitorHttp.get({
+      url,
+      connectTimeout: 8000,
+      readTimeout: 8000,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      const error = new Error(String(response.status)) as Error & { status: number };
+      error.status = response.status;
+      throw error;
+    }
+    return typeof response.data === "string" ? JSON.parse(response.data) : response.data;
+  } catch (error) {
+    if (error instanceof Error && /^\d+$/.test(error.message)) throw error;
+    return undefined;
+  }
 }
 
 function teamNode(data: unknown) {
@@ -219,11 +281,14 @@ const POSITION_UNITS: Record<string, string> = {
   LS: "Special teams",
 };
 
-async function loadSteelersRoster(): Promise<LiveRosterPlayer[]> {
+async function loadSteelersRoster(previous: LiveRosterPlayer[]): Promise<LiveRosterPlayer[]> {
   try {
     const [roster, leaders] = await Promise.all([
-      getJson("https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/pit/roster"),
-      getJson("https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/2026/types/2/teams/23/leaders"),
+      getJson("https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/pit/roster", SLOW_TTL_MS),
+      getJson(
+        "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/2026/types/2/teams/23/leaders",
+        SLOW_TTL_MS,
+      ),
     ]);
     const lines = leaderLines(leaders);
     const players: LiveRosterPlayer[] = [];
@@ -249,9 +314,10 @@ async function loadSteelersRoster(): Promise<LiveRosterPlayer[]> {
         });
       }
     }
-    return players;
+    return players.length > 0 ? players : previous;
   } catch {
-    return [];
+    loadStale = previous.length === 0 ? loadStale : true;
+    return previous;
   }
 }
 

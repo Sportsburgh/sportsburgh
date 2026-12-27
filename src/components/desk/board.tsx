@@ -5,7 +5,7 @@ import { rosterPlayers } from "@/data/rosters";
 import { EDGE_BLURB, EDGE_PRICE } from "@/data/edge";
 import { categories, nextSearch, type Category, type DeskSearch } from "@/lib/desk-search";
 import { cn } from "@/lib/cn";
-import { useLiveClub } from "./live";
+import { mergeLiveRoster, useLiveClub, useLiveDesk } from "./live";
 import { FormStrip, PinButton, useHydratedPins } from "./chrome";
 import { InfoBoard } from "./info-board";
 import { PulseChart } from "./pulse";
@@ -34,6 +34,8 @@ export function Board() {
   const school = category === "College" ? (search.school ?? "all") : "all";
   const mode = search.mode ?? "Teams";
   const pins = useHydratedPins();
+  const desk = useLiveDesk();
+  const liveRoster = useMemo(() => mergeLiveRoster(desk, rosterPlayers), [desk]);
 
   const colleges = useMemo(() => clubs.filter((club) => club.sport === "College"), []);
 
@@ -46,7 +48,7 @@ export function Board() {
 
   const playersHere = useMemo(() => {
     const slugs = new Set(inCategory.map((club) => club.slug));
-    const bundled = rosterPlayers.filter((player) => slugs.has(player.slug));
+    const bundled = liveRoster.filter((player) => slugs.has(player.slug));
     if (bundled.length > 0) {
       return bundled
         .map((player) => {
@@ -77,7 +79,7 @@ export function Board() {
         });
     }
     return roster.filter((hit) => slugs.has(hit.club.slug)).sort(comparePlayers);
-  }, [inCategory]);
+  }, [inCategory, liveRoster]);
 
   const selection: Selection = search.player && search.team && search.group
     ? { kind: "player", slug: search.team, groupId: search.group, name: search.player }
@@ -217,7 +219,7 @@ export function Board() {
         </div>
       )}
 
-      {showDesk ? <CollegeDesk count={colleges.length} /> : <Spotlight selection={active} />}
+      {showDesk ? <CollegeDesk count={colleges.length} /> : <Spotlight selection={active} playersHere={playersHere} />}
 
       <section>
         <h2 className="mb-3 font-display text-xl tracking-tight">{heading}</h2>
@@ -400,7 +402,13 @@ function CollegeDesk({ count }: { count: number }) {
   );
 }
 
-function Spotlight({ selection }: { selection: Selection | null }) {
+function Spotlight({
+  selection,
+  playersHere,
+}: {
+  selection: Selection | null;
+  playersHere: PlayerHit[];
+}) {
   const live = useLiveClub(selection?.slug ?? "");
   if (!selection) {
     return (
@@ -411,12 +419,19 @@ function Spotlight({ selection }: { selection: Selection | null }) {
   }
 
   if (selection.kind === "player") {
-    const hit = roster.find(
-      (item) =>
-        item.club.slug === selection.slug &&
-        item.groupId === selection.groupId &&
-        item.player.name === selection.name,
-    );
+    const hit =
+      playersHere.find(
+        (item) =>
+          item.club.slug === selection.slug &&
+          item.groupId === selection.groupId &&
+          item.player.name === selection.name,
+      ) ??
+      roster.find(
+        (item) =>
+          item.club.slug === selection.slug &&
+          item.groupId === selection.groupId &&
+          item.player.name === selection.name,
+      );
     if (!hit) return null;
     return (
       <section className="rounded-card border border-line border-t-2 border-t-gold bg-surface p-4">

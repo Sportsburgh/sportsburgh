@@ -5,12 +5,15 @@ ios/DerivedData
 ios/App/Pods
 .output
 dist
+apple/www/*
+!apple/www/.gitkeep
 .vinxi
 .tanstack
 .nitro
 *.log
 .env
 .env.*
+!.env.example
 .DS_Store
 artifacts
 screenshots
