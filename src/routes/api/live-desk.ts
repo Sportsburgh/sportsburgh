@@ -9,6 +9,7 @@ export const Route = createFileRoute("/api/live-desk")({
         return Response.json(desk, {
           headers: {
             "Cache-Control": "public, max-age=1, stale-while-revalidate=4",
+            "Access-Control-Allow-Origin": "*",
           },
         });
       },

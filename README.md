@@ -39,6 +39,8 @@ Capacitor CLI 9.2 needs Node 24 or newer.
 
 Then follow [docs/testflight.md](docs/testflight.md) for signing, the StoreKit product, TestFlight upload, privacy policy, and Ticket age-rating notes.
 
+Pushes to `staging` run `.github/workflows/ios-testflight.yml` and upload a signed build to TestFlight after the App Store Connect secrets in that doc are set.
+
 Local In-App Purchase testing uses `ios/App/Sportsburgh.storekit` with product id `com.sportsburgh.desk.ticket.monthly`.
 
 ## Ticket
