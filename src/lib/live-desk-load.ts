@@ -143,6 +143,8 @@ async function getJson(url: string, ttlMs: number) {
 }
 
 async function fetchJson(url: string) {
+  const native = await nativeJson(url);
+  if (native !== undefined) return native;
   const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (!response.ok) {
     const error = new Error(String(response.status)) as Error & { status: number };
@@ -150,6 +152,28 @@ async function fetchJson(url: string) {
     throw error;
   }
   return response.json() as Promise<unknown>;
+}
+
+async function nativeJson(url: string): Promise<unknown | undefined> {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const { Capacitor, CapacitorHttp } = await import("@capacitor/core");
+    if (!Capacitor.isNativePlatform()) return undefined;
+    const response = await CapacitorHttp.get({
+      url,
+      connectTimeout: 8000,
+      readTimeout: 8000,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      const error = new Error(String(response.status)) as Error & { status: number };
+      error.status = response.status;
+      throw error;
+    }
+    return typeof response.data === "string" ? JSON.parse(response.data) : response.data;
+  } catch (error) {
+    if (error instanceof Error && /^\d+$/.test(error.message)) throw error;
+    return undefined;
+  }
 }
 
 function teamNode(data: unknown) {

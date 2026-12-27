@@ -6,7 +6,9 @@ const config: CapacitorConfig = {
   webDir: "apple/www",
   ios: {
     backgroundColor: "#070708",
-    contentInset: "automatic",
+    contentInset: "never",
+    preferredContentMode: "mobile",
+    scheme: "Sportsburgh",
   },
   plugins: {
     CapacitorHttp: {

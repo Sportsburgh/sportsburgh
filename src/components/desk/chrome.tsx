@@ -46,7 +46,7 @@ export function Masthead() {
   const desk = useLiveDesk();
   const owner = useOwnerDevice();
   return (
-    <header className="sticky top-0 z-20 border-b border-line bg-bg">
+    <header className="sticky top-0 z-20 border-b border-line bg-bg pt-[env(safe-area-inset-top,0px)]">
       <div className="h-1 bg-gold" />
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
         <Link to="/" className="flex min-w-0 items-center gap-3" aria-label="Sportsburgh desk">
@@ -92,7 +92,7 @@ export function Masthead() {
 export function SiteFooter() {
   return (
     <footer className="mt-auto border-t border-line">
-      <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-8 text-sm text-muted">
+      <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-8 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] text-sm text-muted">
         <p className="font-display text-base font-semibold text-fg">Sportsburgh</p>
         <p>
           A Pittsburgh sports site for the Steelers, Penguins, Pirates, Pitt Panthers, and Riverhounds.
