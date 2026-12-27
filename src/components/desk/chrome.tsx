@@ -57,12 +57,16 @@ export function Masthead() {
             </span>
             <span className="mt-1 flex items-center gap-1.5 truncate text-sm text-muted">
               <span
-                className={`size-1.5 shrink-0 rounded-full bg-gold ${
-                  desk?.clubs.some((club) => club.state === "in") ? "animate-pulse" : ""
+                className={`size-1.5 shrink-0 rounded-full ${
+                  desk?.stale || desk?.error
+                    ? "bg-loss"
+                    : `bg-gold ${desk?.clubs.some((club) => club.state === "in") ? "animate-pulse" : ""}`
                 }`}
                 aria-hidden
               />
-              {desk ? liveStamp(desk.at) : "Live"}
+              <span className="tabular-nums">
+                {desk ? liveStamp(desk.at, Boolean(desk.stale || desk.error)) : "Live"}
+              </span>
             </span>
           </span>
         </Link>

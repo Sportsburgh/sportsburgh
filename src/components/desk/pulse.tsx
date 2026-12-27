@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -15,17 +15,21 @@ export function PulseChart() {
   const desk = useLiveDesk();
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
-  const rows = clubs
-    .filter((club) =>
-      ["steelers", "penguins", "pirates", "panthers", "riverhounds"].includes(club.slug),
-    )
-    .map((club) => {
-      const live = desk?.clubs.find((item) => item.slug === club.slug);
-      return {
-        name: club.short,
-        pct: live?.rate ?? Math.round(pointsPct(club) * 1000) / 10,
-      };
-    });
+  const rows = useMemo(
+    () =>
+      clubs
+        .filter((club) =>
+          ["steelers", "penguins", "pirates", "panthers", "riverhounds"].includes(club.slug),
+        )
+        .map((club) => {
+          const live = desk?.clubs.find((item) => item.slug === club.slug);
+          return {
+            name: club.short,
+            pct: live?.rate ?? Math.round(pointsPct(club) * 1000) / 10,
+          };
+        }),
+    [desk],
+  );
 
   return (
     <section className="rounded-card border border-line bg-surface p-5">

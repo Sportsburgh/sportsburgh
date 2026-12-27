@@ -18,6 +18,7 @@
         --fg: #f7f4ee;
         --muted: #b7b1a6;
         --gold: #ffb612;
+        --loss: #e07a68;
         --line: #2a2a2e;
         --surface: #121214;
       }
@@ -32,8 +33,9 @@
       header { display: flex; align-items: center; gap: 12px; padding-top: calc(16px + env(safe-area-inset-top)); }
       svg { width: 44px; height: 44px; }
       h1 { margin: 0; font-size: 28px; letter-spacing: -0.04em; }
-      .stamp { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+      .stamp { margin: 2px 0 0; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
       .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 99px; background: var(--gold); }
+      .stamp.stale .dot { background: var(--loss); }
       ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
       li {
         border: 1px solid var(--line);
@@ -43,7 +45,7 @@
       }
       .league { color: var(--gold); font-size: 13px; margin: 0; }
       h2 { margin: 6px 0 0; font-size: 28px; letter-spacing: -0.04em; }
-      .record { margin: 8px 0 0; color: var(--gold); font-family: "IBM Plex Mono", monospace; font-size: 22px; }
+      .record { margin: 8px 0 0; color: var(--gold); font-family: "IBM Plex Mono", monospace; font-size: 22px; font-variant-numeric: tabular-nums; }
       .line { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
       footer { padding: 4px 16px 32px; color: var(--muted); font-size: 13px; }
     </style>
@@ -68,6 +70,9 @@
     </main>
     <footer>The iPhone app. Records refresh from the league feed while the app is open.</footer>
     <script>
+      const POLL_MS = 1000;
+      const LIVE_TTL_MS = 1000;
+      const SLOW_TTL_MS = 60000;
       const clubs = [
         { name: "Steelers", league: "NFL", venue: "Acrisure Stadium", fallback: "8–5", url: "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/pit", schedule: "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams/pit/schedule" },
         { name: "Penguins", league: "NHL", venue: "PPG Paints Arena", fallback: "13–18–2", hockey: true, url: "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/teams/pit", schedule: "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/teams/pit/schedule" },
@@ -77,6 +82,15 @@
       ];
 
       const desk = document.getElementById("desk");
+      const stamp = document.getElementById("stamp");
+      const cache = new Map();
+      let timer = 0;
+      let inflight = false;
+      let queued = false;
+      let failures = 0;
+      let paused = false;
+      let lastStampAt = 0;
+
       function card(club, record, line) {
         const li = document.createElement("li");
         li.innerHTML = "<p class='league'></p><h2></h2><p class='record'></p><p class='line'></p>";
@@ -109,26 +123,157 @@
         const away = sides.find((side) => side.homeAway === "away");
         const home = sides.find((side) => side.homeAway === "home");
         const name = (side) => side && side.team ? (side.team.abbreviation || side.team.shortDisplayName || "") : "";
+        const points = (side) => {
+          if (!side) return "";
+          if (side.score && typeof side.score === "object") return side.score.displayValue == null ? "" : String(side.score.displayValue);
+          return side.score == null ? "" : String(side.score);
+        };
+        const state = comp.status && comp.status.type ? comp.status.type.state : "";
+        if (state === "in" || state === "post") {
+          const scoreLine = (name(away) + " " + points(away) + " at " + name(home) + " " + points(home)).replace(/\s+/g, " ").trim();
+          return ((state === "in" ? detail || "Live" : "Final") + " · " + scoreLine).trim();
+        }
         return [detail, name(away) && name(home) ? name(away) + " at " + name(home) : ""].filter(Boolean).join(" · ");
       }
 
-      async function refresh() {
-        await Promise.all(clubs.map(async (club, index) => {
-          try {
-            const [teamRes, schedRes] = await Promise.all([fetch(club.url), fetch(club.schedule)]);
-            if (!teamRes.ok) return;
-            const team = await teamRes.json();
-            const schedule = schedRes.ok ? await schedRes.json() : {};
-            const record = recordOf(team, club.hockey) || club.fallback;
-            const line = nextLine(schedule);
-            desk.children[index].replaceWith(card(club, record, line));
-          } catch {}
-        }));
-        const time = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
-        document.getElementById("stamp").innerHTML = "<span class='dot'></span>Live · " + time + " ET";
+      function hidden() {
+        return paused || document.visibilityState === "hidden";
       }
+
+      function backoffMs() {
+        return Math.min(16000, POLL_MS * Math.pow(2, Math.max(0, failures - 1)));
+      }
+
+      function setStamp(stale) {
+        const time = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit", timeZone: "America/New_York" });
+        stamp.classList.toggle("stale", Boolean(stale));
+        stamp.innerHTML = "<span class='dot'></span>" + (stale ? "Stale · " : "Live · ") + time + " ET";
+        lastStampAt = Date.now();
+      }
+
+      function schedule(ms) {
+        window.clearTimeout(timer);
+        if (hidden()) return;
+        timer = window.setTimeout(() => void refresh(), ms);
+      }
+
+      async function fetchJson(url, ttl) {
+        const hit = cache.get(url);
+        const now = Date.now();
+        if (hit && hit.data && now - hit.at < ttl) return { data: hit.data, stale: false };
+        if (hit && hit.inflight) return hit.inflight;
+        if (hit && hit.data && hit.backoffUntil && now < hit.backoffUntil) return { data: hit.data, stale: true };
+
+        const task = (async () => {
+          try {
+            const response = await fetch(url);
+            if (!response.ok) {
+              const error = new Error(String(response.status));
+              error.status = response.status;
+              throw error;
+            }
+            const data = await response.json();
+            cache.set(url, { at: Date.now(), data, inflight: null, failures: 0, backoffUntil: 0 });
+            return { data, stale: false };
+          } catch (error) {
+            const failuresForUrl = ((hit && hit.failures) || 0) + 1;
+            const backoffUntil = Date.now() + Math.min(30000, 1000 * Math.pow(2, failuresForUrl - 1));
+            if (hit && hit.data) {
+              cache.set(url, { at: hit.at, data: hit.data, inflight: null, failures: failuresForUrl, backoffUntil });
+              return { data: hit.data, stale: true };
+            }
+            cache.set(url, { at: 0, data: null, inflight: null, failures: failuresForUrl, backoffUntil });
+            throw error;
+          }
+        })();
+
+        cache.set(url, { ...(hit || {}), inflight: task });
+        return task;
+      }
+
+      async function refresh() {
+        if (hidden()) return;
+        if (inflight) {
+          queued = true;
+          return;
+        }
+        inflight = true;
+        let stale = false;
+        let updated = 0;
+        try {
+          await Promise.all(clubs.map(async (club, index) => {
+            const node = desk.children[index];
+            let clubUpdated = false;
+            try {
+              const teamHit = await fetchJson(club.url, SLOW_TTL_MS);
+              if (teamHit.stale) stale = true;
+              const record = recordOf(teamHit.data, club.hockey) || club.fallback;
+              if (node.querySelector(".record").textContent !== record) node.querySelector(".record").textContent = record;
+              clubUpdated = true;
+            } catch {
+              stale = true;
+            }
+            try {
+              const schedHit = await fetchJson(club.schedule, LIVE_TTL_MS);
+              if (schedHit.stale) stale = true;
+              const line = nextLine(schedHit.data);
+              if (node.querySelector(".line").textContent !== (line || "")) node.querySelector(".line").textContent = line || "";
+              clubUpdated = true;
+            } catch {
+              stale = true;
+            }
+            if (clubUpdated) updated += 1;
+          }));
+          if (updated === 0) throw new Error("feed");
+          failures = stale ? failures + 1 : 0;
+          setStamp(stale);
+          schedule(stale ? backoffMs() : POLL_MS);
+        } catch {
+          failures += 1;
+          setStamp(true);
+          schedule(backoffMs());
+        } finally {
+          inflight = false;
+          if (queued && !hidden()) {
+            queued = false;
+            void refresh();
+          }
+        }
+      }
+
+      function pause() {
+        paused = true;
+        window.clearTimeout(timer);
+      }
+
+      function wake() {
+        paused = false;
+        if (document.visibilityState === "hidden") {
+          pause();
+          return;
+        }
+        window.clearTimeout(timer);
+        void refresh();
+      }
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") pause();
+        else wake();
+      });
+      window.addEventListener("focus", wake);
+      window.addEventListener("online", wake);
+      window.addEventListener("pageshow", wake);
+      window.addEventListener("pagehide", pause);
+
+      const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if (capApp && capApp.addListener) {
+        capApp.addListener("appStateChange", (state) => {
+          if (state && state.isActive) wake();
+          else pause();
+        });
+      }
+
       refresh();
-      setInterval(refresh, 20000);
     </script>
   </body>
 </html>
