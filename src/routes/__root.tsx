@@ -3,6 +3,7 @@ import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { Masthead, SiteFooter } from "@/components/desk/chrome";
 import { LiveProvider } from "@/components/desk/live";
+import { OwnerDeviceProvider } from "@/lib/paywall";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -43,11 +44,13 @@ export const Route = createRootRoute({
       <body className="flex min-h-screen flex-col bg-bg text-fg">
         <PreviewHostBridge />
         <AuthProvider>
-          <LiveProvider>
-            <Masthead />
-            <Outlet />
-            <SiteFooter />
-          </LiveProvider>
+          <OwnerDeviceProvider>
+            <LiveProvider>
+              <Masthead />
+              <Outlet />
+              <SiteFooter />
+            </LiveProvider>
+          </OwnerDeviceProvider>
         </AuthProvider>
         <Scripts />
       </body>

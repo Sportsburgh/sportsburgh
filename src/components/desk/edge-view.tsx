@@ -20,6 +20,7 @@ import {
 } from "@/data/edge";
 import { cn } from "@/lib/cn";
 import { useEdge } from "@/lib/edge";
+import { usePaywallAccess } from "@/lib/paywall";
 import { useLiveDesk } from "./live";
 
 const edgeRoute = getRouteApi("/edge");
@@ -29,7 +30,7 @@ export function EdgeView() {
   const subscribe = useEdge((state) => state.subscribe);
   const search = edgeRoute.useSearch();
   const navigate = useNavigate();
-  const owner = import.meta.env.DEV;
+  const access = usePaywallAccess(active);
 
   useEffect(() => {
     if (search.paypal !== "return") return;
@@ -41,7 +42,15 @@ export function EdgeView() {
     });
   }, [navigate, search.paypal, search.player, search.sheet, subscribe]);
 
-  return active || owner ? <Desk owner={owner && !active} /> : <Paywall />;
+  if (!access.ready) {
+    return (
+      <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6">
+        <p className="text-sm text-gold">Ticket</p>
+      </div>
+    );
+  }
+
+  return access.unlocked ? <Desk owner={access.active && !active} /> : <Paywall />;
 }
 
 function Paywall() {
