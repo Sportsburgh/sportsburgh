@@ -9,7 +9,7 @@ export const Route = createRootRoute({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: "Sportsburgh — Pittsburgh sports" },
       {
         name: "description",
@@ -35,22 +35,42 @@ export const Route = createRootRoute({
       },
     ],
   }),
-  component: () => (
+  component: RootComponent,
+});
+
+function AppChrome() {
+  return (
+    <>
+      <PreviewHostBridge />
+      <AuthProvider>
+        <LiveProvider>
+          <Masthead />
+          <Outlet />
+          <SiteFooter />
+        </LiveProvider>
+      </AuthProvider>
+    </>
+  );
+}
+
+function RootComponent() {
+  if (import.meta.env.VITE_IOS_SPA === "1") {
+    return (
+      <div className="flex min-h-dvh flex-col bg-bg text-fg">
+        <AppChrome />
+      </div>
+    );
+  }
+
+  return (
     <html lang="en" className="antialiased" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
-      <body className="flex min-h-screen flex-col bg-bg text-fg">
-        <PreviewHostBridge />
-        <AuthProvider>
-          <LiveProvider>
-            <Masthead />
-            <Outlet />
-            <SiteFooter />
-          </LiveProvider>
-        </AuthProvider>
+      <body className="flex min-h-dvh flex-col bg-bg text-fg">
+        <AppChrome />
         <Scripts />
       </body>
     </html>
-  ),
-});
+  );
+}
