@@ -20,6 +20,17 @@ import {
 } from "@/data/edge";
 import { cn } from "@/lib/cn";
 import { useEdge } from "@/lib/edge";
+import {
+  canUseStoreKit,
+  fetchTicketProduct,
+  hasTicketEntitlement,
+  listenForTicketEntitlements,
+  purchaseTicket,
+  restoreTicketPurchases,
+  type StoreProduct,
+} from "@/lib/iap";
+import { isNativeIos } from "@/lib/native";
+import { isTicketUnlocked } from "@/lib/ticket-access";
 import { useLiveDesk } from "./live";
 
 const edgeRoute = getRouteApi("/edge");
@@ -27,24 +38,104 @@ const edgeRoute = getRouteApi("/edge");
 export function EdgeView() {
   const active = useEdge((state) => state.active);
   const subscribe = useEdge((state) => state.subscribe);
+  const cancel = useEdge((state) => state.cancel);
   const search = edgeRoute.useSearch();
   const navigate = useNavigate();
-  const owner = import.meta.env.DEV;
+  const ownerBypass = import.meta.env.DEV;
+  const nativeIos = isNativeIos();
+  const [iapEntitled, setIapEntitled] = useState(false);
+  const [iapReady, setIapReady] = useState(!nativeIos);
 
   useEffect(() => {
-    if (search.paypal !== "return") return;
+    if (nativeIos || search.paypal !== "return") return;
     subscribe();
     void navigate({
       to: "/edge",
       search: { sheet: search.sheet, player: search.player },
       replace: true,
     });
-  }, [navigate, search.paypal, search.player, search.sheet, subscribe]);
+  }, [nativeIos, navigate, search.paypal, search.player, search.sheet, subscribe]);
 
-  return active || owner ? <Desk owner={owner && !active} /> : <Paywall />;
+  useEffect(() => {
+    if (!nativeIos) return;
+    let cancelled = false;
+    let stop: (() => void) | undefined;
+
+    void (async () => {
+      try {
+        const entitled = await hasTicketEntitlement();
+        if (cancelled) return;
+        setIapEntitled(entitled);
+        if (entitled) subscribe();
+        else cancel();
+        const handle = await listenForTicketEntitlements((next) => {
+          setIapEntitled(next);
+          if (next) subscribe();
+          else cancel();
+        });
+        stop = () => {
+          void handle?.remove();
+        };
+      } catch {
+        if (!cancelled) setIapEntitled(false);
+      } finally {
+        if (!cancelled) setIapReady(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [cancel, nativeIos, subscribe]);
+
+  if (!iapReady) {
+    return (
+      <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6">
+        <p className="text-sm text-gold">Ticket</p>
+      </div>
+    );
+  }
+
+  const paid = nativeIos ? iapEntitled : active;
+  const unlocked = isTicketUnlocked({ paid, ownerBypass });
+  return unlocked ? (
+    <Desk owner={ownerBypass && !paid} nativeIos={nativeIos} />
+  ) : (
+    <Paywall nativeIos={nativeIos} />
+  );
 }
 
-function Paywall() {
+function Paywall({ nativeIos }: { nativeIos: boolean }) {
+  return nativeIos ? <IosPaywall /> : <WebPaywall />;
+}
+
+function TicketOffer({ price, suffix }: { price: string; suffix: string }) {
+  return (
+    <>
+      <section className="rounded-card border border-line border-t-2 border-t-gold bg-surface p-5">
+        <div className="flex items-center gap-2 text-gold">
+          <Lock className="size-4" strokeWidth={1.75} />
+          <p className="text-sm">Ticket</p>
+        </div>
+        <h1 className="mt-3 font-display text-4xl font-semibold tracking-tight">Your Pittsburgh ticket</h1>
+        <p className="mt-3 text-base text-muted">{EDGE_BLURB}</p>
+        <p className="mt-5 font-display text-4xl font-semibold tabular-nums tracking-tight text-gold">
+          {price}
+          <span className="ml-2 text-base font-medium text-muted">{suffix}</span>
+        </p>
+      </section>
+
+      <ul className="grid gap-3">
+        <Feature index="01" title="Markets" body="Published figures to compare with a prediction app. No contract is bought." />
+        <Feature index="02" title="Game card" body="Facts to take into a sportsbook. No spread is invented." />
+        <Feature index="04" title="Live feeds" body="Official free scoreboards and play-by-play. No pirate stream, and no bet is placed." />
+      </ul>
+    </>
+  );
+}
+
+function WebPaywall() {
   const [href, setHref] = useState("");
 
   useEffect(() => {
@@ -54,25 +145,7 @@ function Paywall() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6">
-      <section className="rounded-card border border-line border-t-2 border-t-gold bg-surface p-5">
-        <div className="flex items-center gap-2 text-gold">
-          <Lock className="size-4" strokeWidth={1.75} />
-          <p className="text-sm">Ticket</p>
-        </div>
-        <h1 className="mt-3 font-display text-4xl font-semibold tracking-tight">Your Pittsburgh ticket</h1>
-        <p className="mt-3 text-base text-muted">{EDGE_BLURB}</p>
-        <p className="mt-5 font-display text-4xl font-semibold tabular-nums tracking-tight text-gold">
-          {EDGE_PRICE}
-          <span className="ml-2 text-base font-medium text-muted">USD</span>
-        </p>
-      </section>
-
-      <ul className="grid gap-3">
-        <Feature index="01" title="Markets" body="Published figures to compare with a prediction app. No contract is bought." />
-        <Feature index="02" title="Game card" body="Facts to take into a sportsbook. No spread is invented." />
-        <Feature index="04" title="Live feeds" body="Official free scoreboards and play-by-play. No pirate stream, and no bet is placed." />
-      </ul>
-
+      <TicketOffer price={EDGE_PRICE} suffix="USD" />
       <a
         href={href || undefined}
         target="_blank"
@@ -97,6 +170,83 @@ function Paywall() {
   );
 }
 
+function IosPaywall() {
+  const subscribe = useEdge((state) => state.subscribe);
+  const [product, setProduct] = useState<StoreProduct | null>(null);
+  const [busy, setBusy] = useState<"buy" | "restore" | null>(null);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    if (!canUseStoreKit()) {
+      setMessage("In-App Purchase is unavailable on this build.");
+      return;
+    }
+    void fetchTicketProduct()
+      .then((next) => {
+        setProduct(next);
+        if (!next) setMessage("Ticket is not available from the App Store yet.");
+      })
+      .catch(() => {
+        setMessage("Could not load the App Store price. Try again in a moment.");
+      });
+  }, []);
+
+  const price = product?.displayPrice ?? EDGE_PRICE;
+  const title = product?.displayName ?? "Ticket";
+
+  return (
+    <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6">
+      <TicketOffer price={price} suffix={product ? title : "USD / month"} />
+      <button
+        type="button"
+        disabled={!product || busy != null}
+        onClick={() => {
+          setBusy("buy");
+          setMessage("");
+          void purchaseTicket()
+            .then((status) => {
+              if (status === "purchased" || status === "restored") subscribe();
+              else if (status === "pending") setMessage("Purchase is pending approval.");
+              else if (status === "cancelled") setMessage("Purchase cancelled.");
+            })
+            .catch(() => {
+              setMessage("The App Store could not complete this purchase.");
+            })
+            .finally(() => setBusy(null));
+        }}
+        className="inline-flex h-12 items-center justify-center rounded-control bg-gold px-4 text-base font-semibold text-ink disabled:opacity-60"
+      >
+        {busy === "buy" ? "Buying…" : `Buy ${price}`}
+      </button>
+      <button
+        type="button"
+        disabled={busy != null}
+        onClick={() => {
+          setBusy("restore");
+          setMessage("");
+          void restoreTicketPurchases()
+            .then((entitled) => {
+              if (entitled) subscribe();
+              else setMessage("No Ticket subscription was found for this Apple ID.");
+            })
+            .catch(() => {
+              setMessage("Restore Purchases could not finish. Try again.");
+            })
+            .finally(() => setBusy(null));
+        }}
+        className="inline-flex h-12 items-center justify-center rounded-control border border-line px-4 text-base font-semibold text-fg disabled:opacity-60"
+      >
+        {busy === "restore" ? "Restoring…" : "Restore Purchases"}
+      </button>
+      <p className="text-sm text-subtle">
+        Ticket is an auto-renewing App Store subscription. Payment is charged to your Apple ID.
+        Manage or cancel it in Settings.
+      </p>
+      {message ? <p className="text-sm text-muted">{message}</p> : null}
+    </div>
+  );
+}
+
 function Feature({ index, title, body }: { index: string; title: string; body: string }) {
   return (
     <li className="rounded-card border border-line bg-surface px-4 py-3">
@@ -107,17 +257,18 @@ function Feature({ index, title, body }: { index: string; title: string; body: s
   );
 }
 
-function Desk({ owner }: { owner: boolean }) {
+function Desk({ owner, nativeIos }: { owner: boolean; nativeIos: boolean }) {
   const search = edgeRoute.useSearch();
   const sheet = search.sheet;
   const cancel = useEdge((state) => state.cancel);
   const [ending, setEnding] = useState(false);
   const open = search.player ? characterById(search.player) : undefined;
+  const paidLabel = nativeIos ? "App Store · Ticket" : `PayPal · ${EDGE_PRICE} USD`;
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-5 px-4 py-6">
       <div>
-        <p className="text-sm text-gold">{owner ? "Owner" : `PayPal · ${EDGE_PRICE} USD`}</p>
+        <p className="text-sm text-gold">{owner ? "Owner" : paidLabel}</p>
         <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight">Cheat sheet</h1>
         <p className="mt-2 text-base text-muted">{EDGE_BLURB}</p>
       </div>
@@ -139,7 +290,8 @@ function Desk({ owner }: { owner: boolean }) {
 
       {owner ? (
         <p className="text-sm text-subtle">
-          Unlocked for you. Everyone else still pays {EDGE_PRICE} USD on PayPal.
+          Unlocked for you. Everyone else still unlocks Ticket with{" "}
+          {nativeIos ? "an App Store subscription" : `PayPal for ${EDGE_PRICE} USD`}.
         </p>
       ) : ending ? (
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -160,7 +312,10 @@ function Desk({ owner }: { owner: boolean }) {
         </button>
       )}
       {!owner && ending ? (
-        <p className="text-sm text-subtle">This only locks Ticket here. It does not refund the PayPal payment.</p>
+        <p className="text-sm text-subtle">
+          This only locks Ticket here. It does not refund the{" "}
+          {nativeIos ? "App Store subscription" : "PayPal payment"}.
+        </p>
       ) : null}
 
       <FinePrint />
