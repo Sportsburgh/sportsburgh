@@ -8,6 +8,11 @@ const config: CapacitorConfig = {
     backgroundColor: "#070708",
     contentInset: "automatic",
   },
+  plugins: {
+    CapacitorHttp: {
+      enabled: true,
+    },
+  },
 };
 
 export default config;
