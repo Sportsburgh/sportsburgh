@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Mark } from "@/data/clubs";
 import { cn } from "@/lib/cn";
 import { usePins } from "@/lib/pins";
+import { useOwnerDevice } from "@/lib/paywall";
 import { liveStamp, useLiveDesk } from "./live";
 
 export function LogoMark({ className }: { className?: string }) {
@@ -43,6 +44,7 @@ export function LogoMark({ className }: { className?: string }) {
 
 export function Masthead() {
   const desk = useLiveDesk();
+  const owner = useOwnerDevice();
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-bg">
       <div className="h-1 bg-gold" />
@@ -64,13 +66,20 @@ export function Masthead() {
             </span>
           </span>
         </Link>
-        <Link
-          to="/edge"
-          search={{ sheet: "Markets" }}
-          className="inline-flex h-11 shrink-0 items-center rounded-full border border-gold px-4 text-sm font-semibold text-gold"
-        >
-          Ticket
-        </Link>
+        <div className="flex shrink-0 items-center gap-2">
+          {owner.ready && owner.active ? (
+            <span className="rounded-full border border-gold/40 px-2 py-1 text-xs font-medium text-gold">
+              Owner
+            </span>
+          ) : null}
+          <Link
+            to="/edge"
+            search={{ sheet: "Markets" }}
+            className="inline-flex h-11 shrink-0 items-center rounded-full border border-gold px-4 text-sm font-semibold text-gold"
+          >
+            Ticket
+          </Link>
+        </div>
       </div>
     </header>
   );
