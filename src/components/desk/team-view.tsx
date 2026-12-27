@@ -15,7 +15,7 @@ import { rosterPlayers } from "@/data/rosters";
 import { cn } from "@/lib/cn";
 import { FormStrip, PinButton } from "./chrome";
 import { InfoBoard } from "./info-board";
-import { useLiveClub } from "./live";
+import { mergeLiveRoster, useLiveClub, useLiveDesk } from "./live";
 
 const outcomeClass: Record<Mark, string> = {
   W: "text-win",
@@ -26,7 +26,8 @@ const outcomeClass: Record<Mark, string> = {
 
 export function TeamView({ club }: { club: Club }) {
   const live = useLiveClub(club.slug);
-  const roster = rosterPlayers.filter((player) => player.slug === club.slug);
+  const desk = useLiveDesk();
+  const roster = mergeLiveRoster(desk, rosterPlayers).filter((player) => player.slug === club.slug);
   const [groupId, setGroupId] = useState(club.groups[0]?.id ?? "");
 
   useEffect(() => {

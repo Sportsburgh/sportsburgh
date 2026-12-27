@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as EdgeRouteImport } from './routes/edge'
+import { Route as ApiLiveDeskRouteImport } from './routes/api/live-desk'
 import { Route as TeamSlugRouteImport } from './routes/team.$slug'
 
 const IndexRoute = IndexRouteImport.update({
@@ -23,6 +24,11 @@ const EdgeRoute = EdgeRouteImport.update({
   path: '/edge',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiLiveDeskRoute = ApiLiveDeskRouteImport.update({
+  id: '/api/live-desk',
+  path: '/api/live-desk',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TeamSlugRoute = TeamSlugRouteImport.update({
   id: '/team/$slug',
   path: '/team/$slug',
@@ -32,30 +38,34 @@ const TeamSlugRoute = TeamSlugRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/edge': typeof EdgeRoute
+  '/api/live-desk': typeof ApiLiveDeskRoute
   '/team/$slug': typeof TeamSlugRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/edge': typeof EdgeRoute
+  '/api/live-desk': typeof ApiLiveDeskRoute
   '/team/$slug': typeof TeamSlugRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/edge': typeof EdgeRoute
+  '/api/live-desk': typeof ApiLiveDeskRoute
   '/team/$slug': typeof TeamSlugRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/edge' | '/team/$slug'
+  fullPaths: '/' | '/edge' | '/api/live-desk' | '/team/$slug'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/edge' | '/team/$slug'
-  id: '__root__' | '/' | '/edge' | '/team/$slug'
+  to: '/' | '/edge' | '/api/live-desk' | '/team/$slug'
+  id: '__root__' | '/' | '/edge' | '/api/live-desk' | '/team/$slug'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   EdgeRoute: typeof EdgeRoute
+  ApiLiveDeskRoute: typeof ApiLiveDeskRoute
   TeamSlugRoute: typeof TeamSlugRoute
 }
 
@@ -75,6 +85,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EdgeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/live-desk': {
+      id: '/api/live-desk'
+      path: '/api/live-desk'
+      fullPath: '/api/live-desk'
+      preLoaderRoute: typeof ApiLiveDeskRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/team/$slug': {
       id: '/team/$slug'
       path: '/team/$slug'
@@ -88,6 +105,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   EdgeRoute: EdgeRoute,
+  ApiLiveDeskRoute: ApiLiveDeskRoute,
   TeamSlugRoute: TeamSlugRoute,
 }
 export const routeTree = rootRouteImport
